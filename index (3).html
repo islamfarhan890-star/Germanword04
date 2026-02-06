@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>জার্মান শব্দ বিশ্লেষক - AI Powered</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(to bottom, #e0f7fa, #ffffff);
+            color: #333;
+            margin: 0;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.15);
+        }
+        h1 {
+            text-align: center;
+            color: #0277bd;
+        }
+        form {
+            text-align: center;
+            margin: 30px 0;
+        }
+        input[type="text"] {
+            padding: 14px;
+            width: 70%;
+            max-width: 400px;
+            font-size: 18px;
+            border: 2px solid #0288d1;
+            border-radius: 8px;
+        }
+        button {
+            padding: 14px 30px;
+            font-size: 18px;
+            background: #0288d1;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-left: 10px;
+        }
+        button:hover { background: #01579b; }
+        #result {
+            margin-top: 40px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 10px;
+            display: none;
+        }
+        #loading {
+            text-align: center;
+            font-size: 18px;
+            color: #555;
+            display: none;
+        }
+        img {
+            max-width: 100%;
+            border-radius: 10px;
+            margin-top: 20px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .error { color: #d32f2f; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>জার্মান শব্দ বিশ্লেষক</h1>
+        <p style="text-align: center;">জার্মান শব্দ দিন, AI দিয়ে অর্থ, উচ্চারণ, ধরন ও ছবি পাবেন</p>
+
+        <form id="wordForm">
+            <input type="text" id="word" placeholder="যেমন: Haus, Apfel, laufen, schön" required autofocus>
+            <button type="submit">বিশ্লেষণ করুন</button>
+        </form>
+
+        <div id="loading">লোড হচ্ছে... AI কাজ করছে...</div>
+
+        <div id="result">
+            <h2 id="wordTitle"></h2>
+            <p><strong>ইংরেজি অর্থ:</strong> <span id="en"></span></p>
+            <p><strong>বাংলা অর্থ:</strong> <span id="bn"></span></p>
+            <p><strong>উচ্চারণ (IPA প্রায়):</strong> <span id="pron"></span></p>
+            <p><strong>শব্দের ধরন:</strong> <span id="pos"></span></p>
+            <div id="imageContainer"></div>
+            <p id="errorMsg" class="error"></p>
+        </div>
+    </div>
+
+    <script>
+        const API_KEY = "AIzaSyCX1RGolEnYnPT59FeAWARbaDL7jIbcoAI"; // তোমার key (সতর্কতা: public-এ রাখবেন না!)
+
+        document.getElementById('wordForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const word = document.getElementById('word').value.trim();
+            if (!word) return;
+
+            document.getElementById('loading').style.display = 'block';
+            document.getElementById('result').style.display = 'none';
+            document.getElementById('errorMsg').textContent = '';
+
+            try {
+                // 1. অনুবাদ (Google Translate unofficial API)
+                const translateUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=de&tl=`;
+                const enRes = await fetch(translateUrl + 'en&dt=t&q=' + encodeURIComponent(word));
+                const enData = await enRes.json();
+                const en = enData[0][0][0];
+
+                const bnRes = await fetch(translateUrl + 'bn&dt=t&q=' + encodeURIComponent(word));
+                const bnData = await bnRes.json();
+                const bn = bnData[0][0][0];
+
+                // 2. উচ্চারণ (Wiktionary থেকে সিম্পল scrape)
+                let pron = "পাওয়া যায়নি";
+                try {
+                    const wikiRes = await fetch(`https://en.wiktionary.org/w/api.php?action=parse&page=${encodeURIComponent(word)}&prop=text&format=json&origin=*`);
+                    const wiki = await wikiRes.json();
+                    const html = wiki.parse.text['*'];
+                    const match = html.match(/IPA.*?\/([^\/]+)\//);
+                    if (match) pron = match[1];
+                } catch {}
+
+                // 3. শব্দের ধরন (spaCy-এর মতো browser-এ সম্ভব নয়, সিম্পল guess: শেষে -en/-ung = noun ইত্যাদি, বা unknown)
+                let pos = "অজানা";
+                if (word.endsWith('en') || word.endsWith('ung') || word[0] === word[0].toUpperCase()) {
+                    pos = "বিশেষ্য (Noun)";
+                } else if (word.endsWith('lich') || word.endsWith('ig')) {
+                    pos = "বিশেষণ (Adjective)";
+                } else {
+                    pos = "ক্রিয়া বা অন্যান্য (Verb/Other)";
+                }
+
+                // 4. Gemini API দিয়ে ছবি generate (Nano Banana / Imagen style prompt)
+                const geminiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + API_KEY, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{
+                            parts: [{
+                                text: `Generate a clear, simple educational image representing the German word "${word}". Show its meaning visually (object, action, etc.). Style: clean illustration, no text in image.`
+                            }]
+                        }],
+                        generationConfig: {
+                            response_mime_type: "image/png"  // experimental image output (2026 সালে Nano Banana support)
+                        }
+                    })
+                });
+
+                const geminiData = await geminiRes.json();
+                let imgSrc = null;
+                if (geminiData.candidates && geminiData.candidates[0].content.parts[0].inlineData) {
+                    const inline = geminiData.candidates[0].content.parts[0].inlineData;
+                    imgSrc = `data:\( {inline.mimeType};base64, \){inline.data}`;
+                } else if (geminiData.error) {
+                    throw new Error(geminiData.error.message);
+                }
+
+                // Display result
+                document.getElementById('wordTitle').textContent = `শব্দ: ${word}`;
+                document.getElementById('en').textContent = en;
+                document.getElementById('bn').text
